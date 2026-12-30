@@ -197,6 +197,11 @@ This is not used any more.")
 		  (mapconcat #'bookiez--format-date 
 			     (plist-get book :read-dates) ", ")
 		  "\n"))
+	(when (plist-get book :skipped-dates)
+	  (insert "Skipped "
+		  (mapconcat #'bookiez--format-date 
+			     (plist-get book :skipped-dates) ", ")
+		  "\n"))	
 	(when (isbn-valid-p isbn)
 	  (insert "ISBN " (isbn-format isbn) "\n"))
 	(when (cl-plusp (length (plist-get book :genres)))
@@ -1631,6 +1636,38 @@ and a book that's been successfully entered."
 		    (< (plist-get e1 :count)
 		       (plist-get e2 :count)))))))
 
+(defun bookiez--read-years ()
+  (let ((table (make-hash-table :test #'equal))
+	(years nil))
+    (cl-loop for book in bookiez-books
+	     for years = (seq-uniq
+			  (mapcar
+			   (lambda (date)
+			     (string-to-number (substring date 0 4)))
+			   (append (plist-get book :read-dates)
+				   (plist-get book :skipped-date))))
+	     when (and years
+		       (member (plist-get book :status) '("read" "skipped")))
+	     do (cl-loop for year in years
+			 do (push book (gethash year table nil))))
+    (maphash (lambda (year books)
+	       (push (list year (bookiez--sort-by-read-time books)) years))
+	     table)
+    (sort years #'car-less-than-car)))
+
+(defun bookiez--sort-by-read-time (books)
+  (sort
+   books
+   (lambda (b1 b2)
+     (string< (bookiez--latest-read-time b1) (bookiez--latest-read-time b2)))))
+
+(defun bookiez--latest-read-time (book)
+  (car
+   (sort
+    (append (plist-get book :read-dates)
+	    (plist-get book :skipped-date))
+    #'string>)))
+
 (defun bookiez-list-genres ()
   "List all available genres."
   (interactive)
@@ -1756,6 +1793,7 @@ It will be written to `bookiez-export-html-directory'.  Also see
 	  (copy-file orig dest t t))))
     (setq exported-files
 	  (append exported-files
+		  (bookiez--generate-read-years)
 		  (bookiez--generate-html-genres)
 		  (bookiez--export-html-overview)
 		  (bookiez--export-html-authors)
@@ -2057,9 +2095,19 @@ It will be written to `bookiez-export-html-directory'.  Also see
        (insert "<div class='published'>Read "
 	       (mapconcat (lambda (date)
 			    (concat "<span class='date'>"
-				    (bookiez--format-date date)
+				    (bookiez--link-read-year
+				     (bookiez--format-date date) date)
 				    "</span>"))
 			  (plist-get book :read-dates) ", ")
+	       "</div>"))
+     (when (plist-get book :skipped-dates)
+       (insert "<div class='published'>Skipped "
+	       (mapconcat (lambda (date)
+			    (concat "<span class='date'>"
+				    (bookiez--link-read-year
+				     (bookiez--format-date date) date)
+				    "</span>"))
+			  (plist-get book :skipped-dates) ", ")
 	       "</div>"))
      (when (isbn-valid-p (plist-get book :isbn))
        (insert "<div class='isbn'>ISBN <span class='isbn'>"
@@ -2086,6 +2134,10 @@ It will be written to `bookiez-export-html-directory'.  Also see
        (insert (format "<span class='goodreads'><a href='https://www.biblio.com/%s'>Biblio</a></span>"
 		       (plist-get book :isbn)))
        (insert "</div>")))))
+
+(defun bookiez--link-read-year (formatted date)
+  (format "<a href=\"read-year-%s.html\">%s</a>"
+	  (substring date 0 4) formatted))
 
 (defun bookiez--html-img-file (book &optional return-small)
   (let ((file (bookiez--cache-file (plist-get book :isbn))))
@@ -2137,6 +2189,13 @@ It will be written to `bookiez-export-html-directory'.  Also see
 	   collect (bookiez--html "genre" genre (concat "genre-" genre)
 		     (bookiez--export-html-books
 		      (bookiez--filter-export (bookiez--genre-books genre))))))
+
+(defun bookiez--generate-read-years ()
+  (cl-loop for (year books) in (bookiez--read-years)
+	   collect (bookiez--html "read-year" (format "Read in %d" year)
+				  (format "read-year-%s" year)
+		     (bookiez--export-html-books
+		      (bookiez--filter-export books)))))
 
 (defun bookiez--clear-bought-date (date)
   (dolist (book bookiez-books)
