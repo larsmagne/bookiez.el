@@ -110,6 +110,7 @@ This is not used any more.")
   "q" #'bury-buffer
   "E" #'bookiez-export-html
   "J" #'bookiez-change-jacket
+  "u" #'bookiez-change-jacket-from-url
   "j" #'bookiez-query-jacket
   "f" #'bookiez-find-isbn
   "c" #'bookiez-book-edit
@@ -243,6 +244,17 @@ This is not used any more.")
   "Change the cover jacket image used for the book."
   (interactive "fFile name of new book jacket: " bookiez-book-mode)
   (copy-file file (bookiez--cache-file bookiez-book-isbn) t)
+  (clear-image-cache))
+
+(defun bookiez-change-jacket-from-url (url)
+  "Change the cover jacket image used for the book."
+  (interactive "sURL of the jacket: " bookiez-book-mode)
+  (let ((isbn bookiez-book-isbn))
+    (with-current-buffer (url-retrieve-synchronously url)
+      (goto-char (point-min))
+      (search-forward "\n\n")
+      (write-region (point) (point-max) (bookiez--cache-file isbn))
+      (kill-buffer (current-buffer))))
   (clear-image-cache))
 
 (defun bookiez-scan-jacket ()
@@ -2192,10 +2204,19 @@ It will be written to `bookiez-export-html-directory'.  Also see
 
 (defun bookiez--generate-read-years ()
   (cl-loop for (year books) in (bookiez--read-years)
-	   collect (bookiez--html "read-year" (format "Read in %d" year)
-				  (format "read-year-%s" year)
-		     (bookiez--export-html-books
-		      (bookiez--filter-export books)))))
+	   for filtered = (bookiez--filter-export books)
+	   collect (bookiez--html "read-year"
+		       (format "Read in %d (%d:%d)" year
+			       (cl-loop for book in filtered
+					when (equal (plist-get book :status)
+						    "read")
+					sum 1)
+			       (cl-loop for book in filtered
+					when (equal (plist-get book :status)
+						    "skipped")
+					sum 1))
+		       (format "read-year-%s" year)
+		     (bookiez--export-html-books filtered))))
 
 (defun bookiez--clear-bought-date (date)
   (dolist (book bookiez-books)
